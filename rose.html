@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>для тебя:</title>
+  <style>
+    :root {
+      --bg: #070507;
+      --panel: #100b0e;
+      --border: #2a1820;
+      --text: #f3e6ec;
+      --muted: #9a7c89;
+      --accent: #ff2e55;
+      --accent-soft: #ff7b93;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 42%, #1d0911 0%, var(--bg) 70%);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .card-screen {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(7, 5, 7, 0.92);
+      backdrop-filter: blur(8px);
+      z-index: 10;
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+    }
+
+    .card-screen.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .invite-box {
+      width: min(92vw, 380px);
+      padding: 28px 24px;
+      border-radius: 18px;
+      background: linear-gradient(180deg, #170d12 0%, #0d070a 100%);
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 80px rgba(255, 46, 85, 0.14);
+      text-align: center;
+    }
+
+    .invite-title {
+      font-size: 20px;
+      margin-bottom: 10px;
+      letter-spacing: 0.02em;
+    }
+
+    .invite-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+
+    .open-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 77, 109, 0.55);
+      background: linear-gradient(135deg, #c9183b 0%, #ff3b63 100%);
+      color: #fff;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 11px 26px;
+      border-radius: 999px;
+      cursor: pointer;
+      box-shadow: 0 8px 28px rgba(255, 46, 85, 0.35);
+      transition: transform 0.15s ease, box-shadow 0.2s ease;
+    }
+
+    .open-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 34px rgba(255, 46, 85, 0.5);
+    }
+
+    .open-btn:active {
+      transform: scale(0.97);
+    }
+
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .hud {
+      position: fixed;
+      top: 18px;
+      left: 22px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      color: rgba(255, 224, 232, 0.92);
+      text-shadow: 0 0 16px rgba(255, 46, 85, 0.45);
+      z-index: 5;
+    }
+
+    .caret {
+      display: inline-block;
+      width: 9px;
+      height: 18px;
+      background: var(--accent-soft);
+      animation: blink 0.9s steps(1) infinite;
+    }
+
+    @keyframes blink {
+      50% { opacity: 0; }
+    }
+
+    .controls {
+      position: fixed;
+      bottom: 18px;
+      right: 20px;
+      display: flex;
+      gap: 8px;
+      z-index: 5;
+    }
+
+    .chip {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(16, 11, 14, 0.8);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+    }
+
+    .chip:hover {
+      border-color: rgba(255, 77, 109, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <div class="card-screen" id="cardScreen">
+    <div class="invite-box">
+      <div class="invite-title">для тебя 🌸</div>
+      <div class="invite-sub">нажми, чтобы открыть анимацию</div>
+      <button class="open-btn" id="openBtn">открыть</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="hud">
+      <span>для тебя:</span>
+      <span class="caret"></span>
+    </div>
+    <canvas id="scene"></canvas>
+    <div class="controls">
+      <button class="chip" id="replayBtn">повтор</button>
+      <button class="chip" id="dissolveBtn">рассыпать</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+
+    // Вспомогательный буфер для мягкого bloom-свечения
+    const glowCanvas = document.createElement("canvas");
+    const glowCtx = glowCanvas.getContext("2d");
+
+    const cardScreen = document.getElementById("cardScreen");
+    const openBtn = document.getElementById("openBtn");
+    const replayBtn = document.getElementById("replayBtn");
+    const dissolveBtn = document.getElementById("dissolveBtn");
+
+    const GLYPHS = "@#%S*+=-:. ";
+    const WORD = "ROSE";
+
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+
+    let started = false;
+    let startTime = 0;
+    let dissolveForcedAt = null;
+    let particles = [];
+    let particlesSpawned = false;
+    let sampledPoints = [];
+    let lastFrame = 0;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      glowCanvas.width = Math.max(1, Math.floor(width * 0.25));
+      glowCanvas.height = Math.max(1, Math.floor(height * 0.25));
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function smoothstep(edge0, edge1, x) {
+      const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+
+    // Параметрическая поверхность спиральных лепестков розы
+    function evalRose(u, v, bloom) {
+      // u: радиус/раскрытие, v: угол по спирали
+      const petals = 5.5;
+      const angle = v * Math.PI * 2 * petals;
+      const r = Math.pow(u, 0.72) * (0.45 + 0.85 * bloom);
+
+      const wave = Math.sin(angle * 0.5 + u * 5.0) * 0.16 * u;
+      const cup = Math.pow(1 - u, 1.45) * 0.95 - 0.35;
+
+      const x = r * Math.cos(angle) * (1 + 0.22 * Math.sin(angle * 2 + u * 3));
+      const z = r * Math.sin(angle) * (1 + 0.22 * Math.cos(angle * 2 + u * 3));
+      const y = cup + wave * (0.4 + bloom) - u * u * 0.55 * bloom;
+
+      // Приблизительная нормаль для освещения
+      const nx = x * 0.9 + Math.cos(angle) * 0.35;
+      const ny = -(0.75 + Math.cos(u * Math.PI) * 0.35);
+      const nz = z * 0.9 + Math.sin(angle) * 0.35;
+      const len = Math.hypot(nx, ny, nz) || 1;
+
+      return {
+        x, y, z,
+        nx: nx / len,
+        ny: ny / len,
+        nz: nz / len,
+        u, v
+      };
+    }
+
+    function rotateVec(x, y, z, yaw, pitch) {
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+
+      let x1 = x * cy + z * sy;
+      let z1 = -x * sy + z * cy;
+      let y1 = y * cp - z1 * sp;
+      let z2 = y * sp + z1 * cp;
+      return { x: x1, y: y1, z: z2 };
+    }
+
+    function spawnParticlesFromPoints(pts) {
+      particles = [];
+      const step = Math.max(1, Math.floor(pts.length / 900));
+      for (let i = 0; i < pts.length; i += step) {
+        const p = pts[i];
+        const ang = Math.atan2(p.y - height * 0.5, p.x - width * 0.5) + (Math.random() - 0.5) * 0.9;
+        const speed = 0.6 + Math.random() * 2.8;
+        particles.push({
+          x: p.x,
+          y: p.y,
+          vx: Math.cos(ang) * speed + (Math.random() - 0.5) * 0.8,
+          vy: Math.sin(ang) * speed - (0.5 + Math.random() * 1.9),
+          alpha: p.intensity,
+          size: 1.2 + Math.random() * 2.4,
+          glyph: GLYPHS[Math.floor(Math.random() * 6)],
+          life: 0.85 + Math.random() * 0.55,
+          color: p.color
+        });
+      }
+    }
+
+    function resetAnimation() {
+      startTime = performance.now();
+      dissolveForcedAt = null;
+      particles = [];
+      particlesSpawned = false;
+    }
+
+    openBtn.addEventListener("click", () => {
+      cardScreen.classList.add("hidden");
+      started = true;
+      resetAnimation();
+    });
+
+    replayBtn.addEventListener("click", () => {
+      started = true;
+      resetAnimation();
+    });
+
+    dissolveBtn.addEventListener("click", () => {
+      if (!started) return;
+      if (dissolveForcedAt === null) {
+        dissolveForcedAt = (performance.now() - startTime) / 1000;
+      }
+    });
+
+    function render(now) {
+      requestAnimationFrame(render);
+
+      const k = Math.min((now - lastFrame) / (1000 / 60), 3); // 1 = кадр при 60 Гц
+      lastFrame = now;
+
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = "#070507";
+      ctx.fillRect(0, 0, width, height);
+
+      if (!started) return;
+
+      const t = (now - startTime) / 1000;
+      const bloom = smoothstep(0.15, 4.2, t);
+      const dissolveStart = dissolveForcedAt !== null ? dissolveForcedAt : 9.8;
+      const dissolve = smoothstep(dissolveStart, dissolveStart + 2.4, t);
+
+      const cols = Math.floor(width / 11);
+      const rows = Math.floor(height / 13);
+      const cellW = width / cols;
+      const cellH = height / rows;
+
+      const zbuf = new Float32Array(cols * rows);
+      zbuf.fill(-1e9);
+
+      const cells = [];
+      sampledPoints = [];
+
+      const yaw = t * 0.62;
+      const pitch = -0.58 + Math.sin(t * 0.5) * 0.12;
+      const scale = Math.min(width, height) * (0.28 + 0.08 * bloom);
+      const cx = width * 0.5;
+      const cy = height * 0.52;
+
+      const light = { x: 0.45, y: -0.72, z: 0.52 };
+      const lLen = Math.hypot(light.x, light.y, light.z);
+      light.x /= lLen; light.y /= lLen; light.z /= lLen;
+
+      const uSteps = 54;
+      const vSteps = 92;
+
+      for (let iu = 0; iu <= uSteps; iu++) {
+        const u = iu / uSteps;
+        if (u > 0.25 + bloom * 0.75) continue;
+
+        for (let iv = 0; iv < vSteps; iv++) {
+          const v = iv / vSteps;
+          const base = evalRose(u, v, bloom);
+
+          const rotP = rotateVec(base.x, base.y, base.z, yaw, pitch);
+          const rotN = rotateVec(base.nx, base.ny, base.nz, yaw, pitch);
+
+          const persp = 3.2 / (3.2 - rotP.z);
+          const sx = cx + rotP.x * scale * persp;
+          const sy = cy + rotP.y * scale * persp;
+
+          const col = Math.floor(sx / cellW);
+          const row = Math.floor(sy / cellH);
+          if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+
+          const idx = row * cols + col;
+          if (rotP.z <= zbuf[idx]) continue;
+          zbuf[idx] = rotP.z;
+
+          const diff = clamp(rotN.x * light.x + rotN.y * light.y + rotN.z * light.z, 0, 1);
+          const rim = Math.pow(clamp(1 - Math.abs(rotN.z), 0, 1), 2.2);
+          const shade = clamp(0.22 + diff * 0.72 + rim * 0.48, 0, 1.35);
+
+          // Лёгкий шум распада по краям
+          const noise = 0.5 + 0.5 * Math.sin(col * 12.9898 + row * 78.233 + t * 2.0);
+          const visible = shade * (1 - dissolve * (1 + noise * 0.75));
+          if (visible <= 0.06) continue;
+
+          const glyphIndex = clamp(
+            Math.floor((1 - clamp(shade, 0, 1)) * (GLYPHS.length - 1)),
+            0,
+            GLYPHS.length - 1
+          );
+
+          const r = Math.min(255, Math.floor(110 + shade * 145 + rim * 60));
+          const g = Math.min(255, Math.floor(10 + Math.pow(shade, 2.2) * 70 + rim * 45));
+          const b = Math.min(255, Math.floor(24 + Math.pow(shade, 2.6) * 95 + rim * 85));
+
+          const ch = (iu + iv) % 19 === 0 && shade > 0.65
+            ? WORD[(iu + iv) % WORD.length]
+            : GLYPHS[glyphIndex];
+
+          const color = `rgba(${r},${g},${b},${clamp(visible, 0, 1).toFixed(2)})`;
+          cells.push({ col, row, ch, color, shade });
+
+          if (shade > 0.45) {
+            sampledPoints.push({
+              x: sx,
+              y: sy,
+              intensity: clamp(shade * 0.85, 0.2, 1),
+              color: `rgb(${r},${g},${b})`
+            });
+          }
+        }
+      }
+
+      if (dissolve > 0.22 && !particlesSpawned && sampledPoints.length > 0) {
+        spawnParticlesFromPoints(sampledPoints);
+        particlesSpawned = true;
+      }
+
+      // Рисуем ASCII-слой
+      ctx.font = `${Math.max(10, Math.floor(cellH * 0.98))}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (let i = 0; i < cells.length; i++) {
+        const c = cells[i];
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.ch, (c.col + 0.5) * cellW, (c.row + 0.5) * cellH);
+      }
+
+      // Bloom-проход через уменьшенный буфер
+      glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
+      glowCtx.drawImage(canvas, 0, 0, glowCanvas.width, glowCanvas.height);
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      if ("filter" in ctx) ctx.filter = "blur(10px)";
+      ctx.globalAlpha = 0.42;
+      ctx.drawImage(glowCanvas, 0, 0, width, height);
+      ctx.restore();
+
+      // Частицы при распаде
+      if (particles.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx * k;
+          p.y += p.vy * k;
+          p.vx *= Math.pow(0.985, k);
+          p.vy *= Math.pow(0.985, k);
+          p.life -= 0.012 * k;
+
+          if (p.life <= 0) {
+            particles.splice(i, 1);
+            continue;
+          }
+
+          ctx.globalAlpha = clamp(p.life * p.alpha, 0, 1);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
